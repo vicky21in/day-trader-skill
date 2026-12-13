@@ -1,0 +1,7 @@
+{
+  "_note": "Copy to trader/cme_holidays.json and replace the placeholders with each year's dates from CME's holiday calendar (keys YYYY-MM-DD, New York dates). closed = no trading that day. HH:MM = Globex halts early at that time (ET). Placeholder keys are ignored.",
+  "holidays": {
+    "YYYY-MM-DD": "closed",
+    "YYYY-MM-DD ": "13:30"
+  }
+}

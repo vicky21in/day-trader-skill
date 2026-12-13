@@ -1,6 +1,6 @@
 # The Day Trader skill
 
-12 Claude skills for day trading: scan thousands of charts, track breaking news, time every entry and exit, and replay every outcome before you risk a dollar.
+13 Claude skills for day trading: scan thousands of charts, track breaking news, time every entry and exit, and replay every outcome before you risk a dollar.
 
 Free, MIT, no signup, no API key. The tools are plain Python that read free
 public data: Yahoo Finance charts, Nasdaq Trader's symbol lists, SEC EDGAR
@@ -57,7 +57,7 @@ The tools need Python 3.8 or newer. Nothing to pip install. The SEC tools
 email in `trader/config.json` (`"sec_user_agent": "Your Name you@example.com"`)
 or in the `SEC_USER_AGENT` environment variable.
 
-## The twelve
+## The thirteen
 
 | command | job | what it does |
 | --- | --- | --- |
@@ -72,6 +72,7 @@ or in the `SEC_USER_AGENT` environment variable.
 | `/trader-alerts` | Price Alerts | Rings when a price, a stop or the opening bell hits. |
 | `/trader-analyst` | Earnings Analyst | Reads earnings reports and sums up what changed. |
 | `/trader-pelosi` | Pelosi Tracker | Reads Congress's stock-trade disclosures the minute they are filed. |
+| `/trader-comex` | COMEX Gold | COMEX gold futures (GC, MGC) with Interactive Brokers: New York time, contracts, one linked bracket. |
 | `/trader-mcx` | MCX Gold | The same method on MCX GOLD and GOLDM futures with Zerodha: India time, lots, rupees, Kite orders. |
 
 ## How to use it
@@ -144,6 +145,7 @@ python3 trader-analyst/facts.py TSLA                                   # quarter
 python3 trader-pelosi/ptr.py index --member pelosi                     # her PTRs this year
 python3 trader-mcx/mcx.py session                                      # MCX open? close, flat-by (IST)
 python3 trader-mcx/mcx.py contract                                     # which GOLD contract, expiry, roll
+python3 trader-comex/comex.py contract --instrument MGC                 # which COMEX contract, first notice
 ```
 
 ```bash
@@ -201,7 +203,15 @@ by name: `scan.py orb --symbols @gold` scans GLD, IAU, GLDM and SGOL. Then
 run the same steps as any stock: entry, exit, timemachine, budget, risk,
 broker. Alpaca trades these ETFs. GLD trades 9:30 to 16:00 ET while gold
 trades nearly around the clock, so its open often gaps on what gold did
-overnight. COMEX gold futures are not covered: Alpaca does not trade futures.
+overnight. For COMEX gold futures (GC, MGC), which Alpaca does not trade,
+use `/trader-comex` with Interactive Brokers.
+
+**COMEX gold.** `/trader-comex` trades GC (100 oz, $10 a tick) and MGC
+(10 oz, $1 a tick) through Interactive Brokers, as one bracket in which IBKR
+cancels the stop or the target when the other fills. Paper trading runs on
+your IBKR paper account (ids start with DU). It rolls to the next contract
+before first notice day, since gold futures settle by delivery. CME holidays
+are yours to fill in. See `trader-comex/SKILL.md`.
 
 **MCX gold.** `/trader-mcx` works in rupees and whole lots on MCX GOLD
 (1 kg; a Rs 1 move is Rs 100 a lot), so one lot is a big position. GOLDM
@@ -229,6 +239,7 @@ trader-alerts/      SKILL.md, alerts.py, alerts.example.json
 trader-analyst/     SKILL.md, facts.py, metrics.example.json
 trader-pelosi/      SKILL.md, ptr.py
 trader-mcx/         SKILL.md, mcx.py, config.example.json, mcx_holidays.example.json
+trader-comex/       SKILL.md, comex.py, config.example.json, cme_holidays.example.json
 tests/              unittest suite + offline fixtures
 ```
 

@@ -1,0 +1,25 @@
+{
+  "comex": {
+    "instrument": "MGC",
+    "account_usd": 25000,
+    "cash_buffer_pct": 10,
+    "margin_per_contract_usd": {"GC": null, "MGC": null},
+    "margin_pct_estimate": 8,
+    "max_contracts": 1,
+    "max_loss_per_trade_usd": 150,
+    "max_daily_loss_usd": 300,
+    "max_trades_per_day": 2,
+    "min_reward_risk": 1.0,
+    "require_stop": true,
+    "or_start": "08:20",
+    "or_minutes": 15,
+    "no_entries_before": "08:35",
+    "no_entries_after": "13:30",
+    "flat_by": "16:30",
+    "roll_days": 5,
+    "allow_short": false,
+    "paper": true,
+    "ibkr_account": null,
+    "fees_per_side_usd": {"GC": 2.50, "MGC": 1.20}
+  }
+}

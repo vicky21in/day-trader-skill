@@ -1,8 +1,9 @@
 {
   "mcx": {
+    "instrument": "GOLD",
     "capital_inr": 2000000,
     "cash_buffer_pct": 10,
-    "margin_per_lot_inr": null,
+    "margin_per_lot_inr": {"GOLD": null, "GOLDM": null},
     "margin_pct_estimate": 12,
     "max_lots": 1,
     "max_loss_per_trade_inr": 30000,

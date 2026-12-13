@@ -4,6 +4,7 @@
     python3 scan.py universe                          # Nasdaq Trader lists -> trader/universe.txt
     python3 scan.py daily                             # before the open: daily setups -> trader/watchlist.json
     python3 scan.py daily --symbols TSLA,NVDA,AMD     # or --watchlist FILE, or --limit 200
+    python3 scan.py orb --symbols @gold               # the US gold ETFs: GLD, IAU, GLDM, SGOL
     python3 scan.py orb                               # after 9:50 AM ET: opening-range breakouts so far
     python3 scan.py orb --at 10:15 --or-minutes 15    # cut the clock at 10:15 AM ET
     python3 scan.py orb --offline wall5m.json.gz --now "2026-10-19 10:15" --min-price 0
@@ -397,6 +398,25 @@ def load_offline(path):
 
 # ---------------------------------------------------------------- universe
 
+# Named lists for --symbols. The universe leaves ETFs out, so gold has to be
+# asked for by name: --symbols @gold (or @gold,TSLA).
+PRESETS = {
+    "@gold": ["GLD", "IAU", "GLDM", "SGOL"],   # US gold ETFs, physically backed, trade 9:30 to 16:00 ET
+}
+
+
+def expand_presets(syms):
+    out = []
+    for s in syms:
+        if s.startswith("@"):
+            if s.lower() not in PRESETS:
+                raise ScanError("unknown list %s (known: %s)" % (s, ", ".join(sorted(PRESETS))))
+            out.extend(PRESETS[s.lower()])
+        else:
+            out.append(s)
+    return out
+
+
 TICKER = re.compile(r"^[A-Z]{1,5}$|^[A-Z]{1,4}\.[A-Z]$")
 ALWAYS_OUT = [
     ("warrant", re.compile(r"\bwarrants?\b")),
@@ -770,7 +790,7 @@ def fetch_spark(symbols, rng, interval, pause, a=None):
 
 def read_symbols(a, offline_syms=None):
     if a.symbols:
-        syms = [s for s in re.split(r"[,\s]+", a.symbols.upper()) if s]
+        syms = expand_presets([s for s in re.split(r"[,\s]+", a.symbols.upper()) if s])
     elif a.watchlist:
         syms = symbols_from_file(a.watchlist)
     elif offline_syms is not None and not a.universe:
@@ -1040,7 +1060,7 @@ def main(argv=None):
 
     def common(p, min_price, min_volume):
         g = p.add_mutually_exclusive_group()
-        g.add_argument("--symbols", help="comma-separated tickers instead of the universe")
+        g.add_argument("--symbols", help="comma-separated tickers instead of the universe; @gold = GLD,IAU,GLDM,SGOL")
         g.add_argument("--watchlist", metavar="FILE", help="a watchlist.json (hits) or a text file of tickers")
         p.add_argument("--universe", help="symbol list, one SYMBOL|Name a line (default %s)" % DEFAULT_UNIVERSE)
         p.add_argument("--limit", type=int, help="scan only the first N symbols")

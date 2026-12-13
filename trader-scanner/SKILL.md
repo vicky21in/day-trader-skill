@@ -11,7 +11,8 @@ description: >-
   bar by bar. Use when the user says "scan the market", "find me setups",
   "what is breaking out", "opening range breakouts", "scan for bull flags",
   "oversold stocks", "pre-market scan", "build my watchlist", "what should I
-  look at today", or at the start of a trading day before /trader-news.
+  look at today", "scan gold", "GLD", or at the start of a trading day before
+  /trader-news.
 argument-hint: "[universe | daily | orb] [--at HH:MM]"
 ---
 
@@ -33,7 +34,16 @@ python3 "${CLAUDE_SKILL_DIR}/scan.py" daily --symbols TSLA,NVDA,AMD  # or --watc
 python3 "${CLAUDE_SKILL_DIR}/scan.py" orb                            # after 9:50 AM ET -> trader/watchlist.json
 python3 "${CLAUDE_SKILL_DIR}/scan.py" orb --at 10:15                 # cut the clock at 10:15 AM ET
 python3 "${CLAUDE_SKILL_DIR}/scan.py" orb --watchlist trader/watchlist.json --json
+python3 "${CLAUDE_SKILL_DIR}/scan.py" orb --symbols @gold            # US gold ETFs: GLD, IAU, GLDM, SGOL
 ```
+
+**Gold.** The universe leaves ETFs out, so gold has to be asked for by name.
+`--symbols @gold` expands to GLD, IAU, GLDM and SGOL, the physically backed US
+gold ETFs. You can mix it with tickers: `--symbols @gold,TSLA`. Every later
+skill (entry, exit, timemachine, budget, risk, broker, alerts) takes an ETF
+ticker like a stock. GLD trades only 9:30 to 16:00 ET while gold itself
+trades nearly around the clock, so GLD often opens with a gap. For MCX gold
+in India, use `/trader-mcx`.
 
 Flags: `--min-price 5` and `--min-volume` (daily 1,000,000, orb 0),
 `--or-minutes 15`, `--max-confirm 200` (orb stage 2),

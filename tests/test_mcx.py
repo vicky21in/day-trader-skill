@@ -93,8 +93,10 @@ class Calendar(unittest.TestCase):
 class Contracts(unittest.TestCase):
     def test_symbols_and_expiry(self):
         self.assertEqual(mcx.tradingsymbol(D(2027, 2, 5)), "GOLD27FEBFUT")
-        self.assertEqual(mcx.parse_symbol("GOLD27FEBFUT"), (2027, 2))
-        self.assertIsNone(mcx.parse_symbol("GOLDM27FEBFUT"))
+        self.assertEqual(mcx.parse_symbol("GOLD27FEBFUT"), ("GOLD", 2027, 2))
+        self.assertEqual(mcx.parse_symbol("GOLDM27JANFUT"), ("GOLDM", 2027, 1))
+        self.assertIsNone(mcx.parse_symbol("GOLDPETAL27JANFUT"))
+        self.assertIsNone(mcx.parse_symbol("SILVER27MARFUT"))
         # 2027-06-05 is a Saturday: the business day before
         self.assertEqual(mcx.expiry_for(2027, 6, {}), D(2027, 6, 4))
         self.assertEqual(mcx.expiry_for(2027, 2, {"2027-02-05": "closed"}), D(2027, 2, 4))
@@ -318,6 +320,75 @@ class EndToEnd(unittest.TestCase):
             self.assertAlmostEqual(trades[0]["max_loss_inr"], 27700.33, places=2)
             # a second identical trade would take the day to 55,400: still under 60,000
             self.assertEqual(run("check", "--no-write", *(files + common + ["--now", "2026-12-11 10:30"]))[0], 0)
+
+
+class GoldMini(unittest.TestCase):
+    """GOLDM: 100 g lot, quoted per 10 g, so a Rs 1 move is Rs 10 a lot; monthly contracts."""
+
+    def plan(self, c=None):
+        return mcx.make_plan(131243, "BUY", "or-mid", "2R", c or cfg(), {"or_high": 131020, "or_low": 130959},
+                             "GOLDM27JANFUT", D(2026, 12, 11))
+
+    def test_spec(self):
+        s = mcx.spec_for("GOLDM27JANFUT")
+        self.assertEqual((s["name"], s["multiplier"], s["tick"], s["lot"]), ("GOLDM", 10, 1.0, "100 g"))
+        self.assertIs(mcx.spec_for("gold"), mcx.SPECS["GOLD"])
+        with self.assertRaises(mcx.MCXError):
+            mcx.spec_for("SILVER")
+
+    def test_monthly_contracts(self):
+        pick, cs = mcx.pick_contract(D(2026, 12, 11), {}, None, 7, "GOLDM")
+        self.assertEqual([c["tradingsymbol"] for c in cs], ["GOLDM27JANFUT", "GOLDM27FEBFUT", "GOLDM27MARFUT"])
+        self.assertEqual(pick["expiry"], "2027-01-05")
+        # inside the roll window the next month is the one to trade
+        pick, _ = mcx.pick_contract(D(2026, 12, 31), {}, None, 7, "GOLDM")
+        self.assertEqual(pick["tradingsymbol"], "GOLDM27FEBFUT")
+
+    def test_a_tenth_of_the_risk(self):
+        p = self.plan()
+        self.assertEqual((p["instrument"], p["stop"], p["target"], p["risk_per_lot_inr"]), ("GOLDM", 130989, 131751, 2540))
+        costs = mcx.round_trip_costs(131243, 130989, 1, "BUY", mcx.DEFAULTS["costs"], 10)
+        self.assertLess(costs, 300)
+
+    def test_sizes_where_gold_refuses(self):
+        c = cfg(max_loss_per_trade_inr=20000, max_lots=10, capital_inr=2000000, margin_per_lot_inr={"GOLDM": 160000})
+        gold = mcx.size_lots(mcx.make_plan(131243, "BUY", "pts:254", "2R", c, symbol="GOLD27FEBFUT"), c)
+        self.assertEqual(gold["lots"], 0)
+        s = mcx.size_lots(self.plan(c), c)
+        self.assertEqual(s["lots"], 7)          # 20,000 / (2,540 + charges) = 7.2
+        self.assertIn("max loss", s["decided_by"])
+        self.assertEqual(s["margin_per_lot_inr"], 160000)
+        self.assertLessEqual(s["max_loss_inr"], 20000)
+
+    def test_orders_ticket_and_check(self):
+        c = cfg(max_lots=3)
+        p = self.plan(c)
+        doc = {"kind": "entry", "plan": p, "sizing": mcx.size_lots(p, c), "orders": mcx.kite_orders(p, 3, c)}
+        self.assertEqual(doc["orders"][0]["tradingsymbol"], "GOLDM27JANFUT")
+        self.assertIn("(300 g)", mcx.plain_ticket(doc)[0])
+        v, blocks, _ = mcx.check_trade(doc, c, mcx.parse_now("2026-12-11 10:00"), {}, {"trades": []})
+        self.assertEqual(v, "PASS", blocks)
+        # the loss check uses Rs 10 a point, not GOLD's Rs 100
+        self.assertLess(doc["_max_loss_inr"], 9000)
+        v, blocks, _ = mcx.check_trade(doc, c, mcx.parse_now("2026-12-30 10:00"), {}, {"trades": []})
+        self.assertTrue(any("roll window" in b and "GOLDM" in b for b in blocks))
+
+    def test_end_to_end_with_the_flag(self):
+        with tempfile.TemporaryDirectory() as d:
+            bars = write_bars(d)
+            j = lambda n: os.path.join(d, n)
+            common = ["--config", EXAMPLE_CFG, "--holidays", j("none.json"), "--now", "2026-12-11 10:00",
+                      "--instrument", "GOLDM"]
+            self.assertEqual(run("entry", "--bars", bars, "--write", j("entry.json"), *common)[0], 0)
+            with open(j("entry.json")) as fh:
+                self.assertEqual(json.load(fh)["tradingsymbol"], "GOLDM27JANFUT")
+            self.assertEqual(run("plan", "--from", j("entry.json"), "--write", j("plan.json"), *common)[0], 0)
+            code, out, _ = run("size", "--plan", j("plan.json"), "--write", j("orders.json"), *common)
+            self.assertEqual(code, 0, out)
+            self.assertIn("Rs 2,540", out)
+            code, out, _ = run("contract", *common)
+            self.assertIn("GOLDM27JANFUT", out)
+            self.assertIn("Lot 100 g", out)
 
 
 class Shipped(unittest.TestCase):

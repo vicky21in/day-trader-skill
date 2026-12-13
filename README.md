@@ -72,7 +72,7 @@ or in the `SEC_USER_AGENT` environment variable.
 | `/trader-alerts` | Price Alerts | Rings when a price, a stop or the opening bell hits. |
 | `/trader-analyst` | Earnings Analyst | Reads earnings reports and sums up what changed. |
 | `/trader-pelosi` | Pelosi Tracker | Reads Congress's stock-trade disclosures the minute they are filed. |
-| `/trader-mcx` | MCX Gold | The same method on MCX GOLD futures with Zerodha: India time, lots, rupees, Kite orders. |
+| `/trader-mcx` | MCX Gold | The same method on MCX GOLD and GOLDM futures with Zerodha: India time, lots, rupees, Kite orders. |
 
 ## How to use it
 
@@ -196,8 +196,16 @@ set `"pdt_guard": true` and `/trader-risk` counts your day trades.
 trades over $1,000 within 45 days (the STOCK Act). The Pelosi skill reads those
 public filings the minute they post.
 
+**Gold in US hours.** The scanner's universe leaves ETFs out, so ask for gold
+by name: `scan.py orb --symbols @gold` scans GLD, IAU, GLDM and SGOL. Then
+run the same steps as any stock: entry, exit, timemachine, budget, risk,
+broker. Alpaca trades these ETFs. GLD trades 9:30 to 16:00 ET while gold
+trades nearly around the clock, so its open often gaps on what gold did
+overnight. COMEX gold futures are not covered: Alpaca does not trade futures.
+
 **MCX gold.** `/trader-mcx` works in rupees and whole lots on MCX GOLD
-(1 kg; a Rs 1 move is Rs 100 a lot), so one lot is a big position. Zerodha
+(1 kg; a Rs 1 move is Rs 100 a lot), so one lot is a big position. GOLDM
+(100 g, Rs 10 a lot) is a tenth of it. Zerodha
 has no paper account: with `"paper": true` nothing is sent and the trade is
 only logged. Prices come from Kite Connect with your own keys in environment
 variables, or from a CSV you export. MCX holidays are yours to fill in from

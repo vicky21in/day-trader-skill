@@ -2,7 +2,8 @@
 name: trader-mcx
 description: >-
   MCX Gold with Zerodha. Runs the same day-trade method on MCX GOLD futures
-  (1 kg lot, quoted in rupees per 10 g, tick Rs 1 = Rs 100 a lot): the MCX
+  (1 kg lot, a Rs 1 move = Rs 100 a lot) and GOLDM, Gold Mini (100 g lot,
+  Rs 10 a lot), both quoted in rupees per 10 g: the MCX
   session in India time (09:00 to 23:30, or 23:55 while the US is on winter
   time), your holiday list, which contract to trade and when to roll before
   physical delivery, the opening-range breakout on Kite candles or a CSV, a
@@ -10,7 +11,7 @@ description: >-
   per trade (charges included) and your margin, a risk check (PASS or BLOCK),
   and the Kite Connect place_order JSON for each leg. Paper by default, never
   without your yes. Use when the user says "MCX gold", "gold futures",
-  "GOLD27FEBFUT", "trade gold on Zerodha", "Kite", "how many lots", "is MCX
+  "GOLD27FEBFUT", "GOLDM", "gold mini", "trade gold on Zerodha", "Kite", "how many lots", "is MCX
   open", "which gold contract", "when does gold expire", or "MCX".
 argument-hint: "[session|contract|entry|plan|size|check|ticket]"
 ---
@@ -18,14 +19,19 @@ argument-hint: "[session|contract|entry|plan|size|check|ticket]"
 # trader-mcx
 
 This skill takes the pack's method (opening range, stop, target, size, risk
-check, a ticket you say yes to) and applies it to **MCX GOLD futures traded
-through Zerodha**. The other skills are built for US stocks in dollars. This
+check, a ticket you say yes to) and applies it to **MCX gold futures traded
+through Zerodha**. It covers two contracts: GOLD (1 kg) and GOLDM, Gold Mini
+(100 g). Pick one with `"instrument"` in the config or `--instrument GOLDM` on
+any command. The tradingsymbol (`GOLD27FEBFUT`, `GOLDM27JANFUT`) also says
+which one it is. The other skills are built for US stocks in dollars. This
 one works in rupees, lots, India time and Kite.
 
 GOLD is a big contract. One lot is 1 kg. With gold near Rs 1,30,000 per 10 g,
 one lot is worth about Rs 1.3 crore, and a 250-point stop risks Rs 25,000.
 Charges on a round trip come to roughly Rs 2,000 to 2,500 a lot, most of it
-CTT on the sell side. Futures are leveraged: you can lose more than the
+CTT on the sell side. GOLDM is a tenth of that: the same 250 points risk
+Rs 2,500 a lot. That makes it the contract to use when one GOLD lot is over
+your max loss per trade. Futures are leveraged: you can lose more than the
 margin you put up. Day trading loses most people money.
 
 `${CLAUDE_SKILL_DIR}` below is this skill's folder (where this SKILL.md lives).
@@ -33,6 +39,7 @@ margin you put up. Day trading loses most people money.
 ```bash
 python3 "${CLAUDE_SKILL_DIR}/mcx.py" session                       # open? close time, entry window, flat-by (IST)
 python3 "${CLAUDE_SKILL_DIR}/mcx.py" contract                      # GOLD contracts, expiry, which one to trade
+python3 "${CLAUDE_SKILL_DIR}/mcx.py" contract --instrument GOLDM   # the same for Gold Mini (any command takes it)
 python3 "${CLAUDE_SKILL_DIR}/mcx.py" bars --date 2026-12-11        # Kite 5-minute candles -> trader/mcx/bars-*.csv
 python3 "${CLAUDE_SKILL_DIR}/mcx.py" entry --bars trader/mcx/bars-GOLD27FEBFUT-2026-12-11.csv --write
 python3 "${CLAUDE_SKILL_DIR}/mcx.py" plan --stop or-mid --target 2R --write
@@ -51,21 +58,24 @@ built on the evening session), `--or-minutes`, `--level PRICE` and `--side
 sell`. `plan` takes `--entry PRICE` and `--or-high` / `--or-low` to plan
 without a bars file.
 
-## The contract
+## The contracts
 
-| | MCX GOLD |
-| --- | --- |
-| Lot | 1 kg |
-| Quote | rupees per 10 g |
-| Tick | Rs 1, which is Rs 100 a lot |
-| P&L | points x 100 x lots |
-| Contract months | Feb, Apr, Jun, Aug, Oct, Dec |
-| Expiry | the 5th of the month, or the business day before it |
-| Settlement | physical delivery |
-| Kite symbol | `GOLD` + yy + MON + `FUT`, e.g. `GOLD27FEBFUT` |
-| Kite quantity | in lots |
+| | GOLD | GOLDM (Gold Mini) |
+| --- | --- | --- |
+| Lot | 1 kg | 100 g |
+| Quote | rupees per 10 g | rupees per 10 g |
+| Tick | Rs 1 = Rs 100 a lot | Rs 1 = Rs 10 a lot |
+| P&L | points x 100 x lots | points x 10 x lots |
+| Contract months | Feb, Apr, Jun, Aug, Oct, Dec | every month |
+| Expiry | the 5th, or the business day before | the 5th, or the business day before |
+| Settlement | physical delivery | physical delivery |
+| Kite symbol | `GOLD27FEBFUT` | `GOLDM27JANFUT` |
+| Kite quantity | in lots | in lots |
 
-`contract` lists the next three contracts and picks the one to trade: the
+GOLDPETAL and GOLDGUINEA are not covered.
+
+`contract` (with `--instrument GOLDM` for the mini) lists the next three
+contracts and picks the one to trade: the
 front month, unless it is within `roll_days` (7) of expiry. Then it picks the
 next one, because GOLD settles by delivery. Zerodha generally makes you close
 delivery contracts before the tender period: check its current rule. `contract --kite` reads Kite's
@@ -113,12 +123,14 @@ Lots = the smallest of three limits. `size` prints which one decided:
    plus round-trip charges. `max_loss_per_trade_inr` divided by that.
 2. **Margin.** `capital_inr` less the `cash_buffer_pct` buffer, divided by
    the margin a lot. Set `margin_per_lot_inr` from Zerodha's margin
-   calculator. Without it the tool estimates 12% of the contract value and
+   calculator, as one number or per contract (`{"GOLD": ..., "GOLDM": ...}`). Without it the tool estimates 12% of the contract value and
    says that it is an estimate.
 3. **`max_lots`.** 1 by default.
 
-If not even one lot fits, it refuses and says why. It never rounds up. A
-smaller contract (GOLDM, GOLDPETAL) is not covered yet.
+If not even one lot fits, it refuses and says why. It never rounds up. For
+GOLD it points you to GOLDM. With the same Rs 20,000 max loss that refuses one
+GOLD lot, the example below fits 7 GOLDM lots, each risking Rs 2,540 plus
+charges.
 
 Charges are estimated from the rates in the config's `costs` block. The
 defaults are Zerodha brokerage of Rs 20 or 0.03% an order, whichever is
@@ -130,7 +142,7 @@ Zerodha's brokerage calculator.
 
 `check` blocks an entry for:
 
-- **format:** not MCX, not a GOLD future, lots not whole, missing prices, or
+- **format:** not MCX, not a GOLD or GOLDM future, lots not whole, missing prices, or
   a price off the Rs 1 tick.
 - **contract:** the contract has expired or is inside the roll window.
 - **stop and loss:**
@@ -222,7 +234,8 @@ MCX plan: GOLD27FEBFUT long, 2026-12-11
 
 With a Rs 30,000 max loss per trade, one lot risks Rs 25,400 + about
 Rs 2,300 in charges = Rs 27,700, so the size is 1 lot. With a Rs 20,000 max
-loss, `size` refuses.
+loss, `size` refuses GOLD. With `--instrument GOLDM` the same plan on
+GOLDM27JANFUT risks Rs 2,540 a lot, so it sizes 7 lots (700 g).
 
 ## What it never does
 

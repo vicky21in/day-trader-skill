@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """MCX GOLD futures with Zerodha, for trader-mcx. Standard library only.
 
-One tool for the whole day trade on MCX GOLD (1 kg lot, quoted in rupees per
-10 g, tick Rs 1, so a Rs 1 move is Rs 100 a lot). It never places an order.
+One tool for the whole day trade on MCX gold futures, quoted in rupees per
+10 g with a Rs 1 tick. It never places an order.
+
+    GOLD   1 kg lot,  a Rs 1 move is Rs 100 a lot, contracts every other month
+    GOLDM  100 g lot, a Rs 1 move is Rs 10 a lot,  contracts every month
+
+Pick one with "instrument" in the config or --instrument GOLDM.
 
     python3 mcx.py session                         # is MCX open now, close time, flat-by (IST)
     python3 mcx.py contract                        # the GOLD contracts, front month, expiry, roll
@@ -42,20 +47,53 @@ import urllib.request
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
 
-# GOLD on MCX. A contract's own row in Kite's instrument list (expiry, lot_size,
-# tick_size) wins over these defaults when you have it.
-GOLD = {
-    "name": "GOLD",
-    "lot": "1 kg",
-    "quote_unit": "10 g",
-    "multiplier": 100,          # rupees of P&L per Rs 1 move, per lot (1 kg / 10 g)
-    "tick": 1.0,                # Rs 1 per 10 g = Rs 100 a lot
-    "expiry_months": [2, 4, 6, 8, 10, 12],
-    "expiry_day": 5,            # the 5th, or the business day before it
-    "settlement": "physical delivery",
+# The gold contracts on MCX. A contract's own row in Kite's instrument list
+# (expiry, lot_size, tick_size) wins over these defaults when you have it.
+SPECS = {
+    "GOLD": {
+        "name": "GOLD",
+        "lot": "1 kg",
+        "lot_grams": 1000,
+        "quote_unit": "10 g",
+        "multiplier": 100,          # rupees of P&L per Rs 1 move, per lot (1 kg / 10 g)
+        "tick": 1.0,                # Rs 1 per 10 g = Rs 100 a lot
+        "expiry_months": [2, 4, 6, 8, 10, 12],
+        "expiry_day": 5,            # the 5th, or the business day before it
+        "settlement": "physical delivery",
+    },
+    "GOLDM": {
+        "name": "GOLDM",
+        "lot": "100 g",
+        "lot_grams": 100,
+        "quote_unit": "10 g",
+        "multiplier": 10,           # 100 g / 10 g: a Rs 1 move is Rs 10 a lot
+        "tick": 1.0,
+        "expiry_months": list(range(1, 13)),
+        "expiry_day": 5,
+        "settlement": "physical delivery",
+    },
 }
+GOLD = SPECS["GOLD"]
+SYMBOL_RE = re.compile(r"^(GOLDM|GOLD)(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)FUT$")
+
+
+def spec_for(name_or_symbol):
+    """'GOLD', 'GOLDM' or a trading symbol -> the contract spec."""
+    key = (name_or_symbol or "GOLD").upper()
+    if key in SPECS:
+        return SPECS[key]
+    p = parse_symbol(key)
+    if p:
+        return SPECS[p[0]]
+    raise MCXError("unknown instrument %r: this skill covers %s" % (name_or_symbol, ", ".join(SPECS)))
+
+
+def weight(lots, spec):
+    g = lots * spec["lot_grams"]
+    return "%s kg" % num(g / 1000.0) if g >= 1000 else "%d g" % g
 
 DEFAULTS = {
+    "instrument": "GOLD",
     "capital_inr": None,
     "cash_buffer_pct": 10,
     "margin_per_lot_inr": None,      # from Zerodha's margin calculator or Kite's order margins
@@ -266,7 +304,7 @@ def on_tick(price, tick):
     return abs(price / tick - round(price / tick)) < 1e-6
 
 
-def round_trip_costs(entry, exit_price, lots, side, costs, multiplier=GOLD["multiplier"]):
+def round_trip_costs(entry, exit_price, lots, side, costs, multiplier=100):
     """Zerodha-style charges for one round trip, an estimate from the config's rates."""
     buy_px, sell_px = (entry, exit_price) if side == "BUY" else (exit_price, entry)
     buy_val, sell_val = buy_px * multiplier * lots, sell_px * multiplier * lots
@@ -283,15 +321,16 @@ def round_trip_costs(entry, exit_price, lots, side, costs, multiplier=GOLD["mult
 
 # ---------------------------------------------------------------- contracts
 
-def tradingsymbol(expiry):
-    return "GOLD%02d%sFUT" % (expiry.year % 100, MONTHS[expiry.month - 1])
+def tradingsymbol(expiry, name="GOLD"):
+    return "%s%02d%sFUT" % (name, expiry.year % 100, MONTHS[expiry.month - 1])
 
 
 def parse_symbol(sym):
-    m = re.match(r"^GOLD(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)FUT$", (sym or "").upper())
+    """'GOLDM27JANFUT' -> ('GOLDM', 2027, 1), or None."""
+    m = SYMBOL_RE.match((sym or "").upper())
     if not m:
         return None
-    return 2000 + int(m.group(1)), MONTHS.index(m.group(2)) + 1
+    return m.group(1), 2000 + int(m.group(2)), MONTHS.index(m.group(3)) + 1
 
 
 def business_day_on_or_before(day, holidays):
@@ -300,21 +339,21 @@ def business_day_on_or_before(day, holidays):
     return day
 
 
-def expiry_for(year, month, holidays, overrides=None):
-    sym = tradingsymbol(datetime.date(year, month, 1))
+def expiry_for(year, month, holidays, overrides=None, name="GOLD"):
+    sym = tradingsymbol(datetime.date(year, month, 1), name)
     if overrides and sym in overrides:
         return datetime.date.fromisoformat(overrides[sym])
-    return business_day_on_or_before(datetime.date(year, month, GOLD["expiry_day"]), holidays)
+    return business_day_on_or_before(datetime.date(year, month, SPECS[name]["expiry_day"]), holidays)
 
 
-def contracts(today, holidays, overrides=None, count=3):
+def contracts(today, holidays, overrides=None, count=3, name="GOLD"):
     out = []
     y, m = today.year, today.month
     while len(out) < count:
-        if m in GOLD["expiry_months"]:
-            exp = expiry_for(y, m, holidays, overrides)
+        if m in SPECS[name]["expiry_months"]:
+            exp = expiry_for(y, m, holidays, overrides, name)
             if exp >= today:
-                out.append({"tradingsymbol": tradingsymbol(exp), "expiry": exp.isoformat(),
+                out.append({"tradingsymbol": tradingsymbol(exp, name), "expiry": exp.isoformat(),
                             "days_to_expiry": (exp - today).days})
         m += 1
         if m > 12:
@@ -326,12 +365,12 @@ def contract_expiry(sym, holidays, overrides=None):
     p = parse_symbol(sym)
     if not p:
         return None
-    return expiry_for(p[0], p[1], holidays, overrides)
+    return expiry_for(p[1], p[2], holidays, overrides, p[0])
 
 
-def pick_contract(today, holidays, overrides, roll_days):
+def pick_contract(today, holidays, overrides, roll_days, name="GOLD"):
     """The front month unless it is inside the roll window, then the next one."""
-    cs = contracts(today, holidays, overrides)
+    cs = contracts(today, holidays, overrides, name=name)
     if cs[0]["days_to_expiry"] <= roll_days:
         return cs[1], cs
     return cs[0], cs
@@ -435,7 +474,9 @@ def opening_range_entry(bars, day, now, cfg, side="BUY", level=None):
 
 # ---------------------------------------------------------------- plan
 
-def make_plan(entry, side, stop_rule, target_rule, cfg, rng=None, symbol=None, day=None, tick=GOLD["tick"]):
+def make_plan(entry, side, stop_rule, target_rule, cfg, rng=None, symbol=None, day=None, spec=None):
+    spec = spec or spec_for(symbol or cfg.get("instrument"))
+    tick = spec["tick"]
     long_ = side == "BUY"
     rng = rng or {}
     rule = stop_rule.lower()
@@ -461,7 +502,7 @@ def make_plan(entry, side, stop_rule, target_rule, cfg, rng=None, symbol=None, d
     risk = abs(entry - stop)
     min_risk = max(2 * tick, entry * 0.0002)
     if risk < min_risk:
-        raise MCXError("a %s-point stop is too tight for GOLD (minimum %s points): normal noise would hit it"
+        raise MCXError("a %s-point stop is too tight for gold (minimum %s points): normal noise would hit it"
                        % (num(risk), num(math.ceil(min_risk))))
     t = target_rule.lower()
     if t.endswith("r"):
@@ -477,11 +518,11 @@ def make_plan(entry, side, stop_rule, target_rule, cfg, rng=None, symbol=None, d
     if (long_ and target <= entry) or (not long_ and target >= entry):
         raise MCXError("the target %s is on the wrong side of the entry %s" % (num(target), num(entry)))
     return {
-        "instrument": "MCX GOLD", "tradingsymbol": symbol, "exchange": "MCX", "side": side,
+        "instrument": spec["name"], "tradingsymbol": symbol, "exchange": "MCX", "side": side,
         "date": day.isoformat() if day else None,
         "entry": entry, "stop": stop, "stop_rule": "%s (%s)" % (stop_rule, why),
         "target": target, "target_rule": twhy,
-        "risk_points": round(risk, 2), "risk_per_lot_inr": round(risk * GOLD["multiplier"], 2),
+        "risk_points": round(risk, 2), "risk_per_lot_inr": round(risk * spec["multiplier"], 2),
         "reward_risk": round(abs(target - entry) / risk, 2),
         "opening_range": {k: rng[k] for k in ("or_high", "or_low", "or_start", "or_end") if k in rng},
     }
@@ -489,23 +530,28 @@ def make_plan(entry, side, stop_rule, target_rule, cfg, rng=None, symbol=None, d
 
 # ---------------------------------------------------------------- sizing
 
-def margin_per_lot(cfg, price):
-    if cfg.get("margin_per_lot_inr"):
-        return float(cfg["margin_per_lot_inr"]), "your margin_per_lot_inr"
-    est = price * GOLD["multiplier"] * float(cfg["margin_pct_estimate"]) / 100.0
+def margin_per_lot(cfg, price, spec=GOLD):
+    m = cfg.get("margin_per_lot_inr")
+    if isinstance(m, dict):
+        m = m.get(spec["name"])
+    if m:
+        return float(m), "your margin_per_lot_inr"
+    est = price * spec["multiplier"] * float(cfg["margin_pct_estimate"]) / 100.0
     return est, ("an ESTIMATE at %s%% of the contract value; set margin_per_lot_inr from Zerodha's margin "
                  "calculator" % num(cfg["margin_pct_estimate"]))
 
 
 def size_lots(plan, cfg):
     entry, stop, side = plan["entry"], plan["stop"], plan["side"]
-    lot_cost = round_trip_costs(entry, stop, 1, side, cfg["costs"])
+    spec = spec_for(plan.get("tradingsymbol") or plan.get("instrument"))
+    mult = spec["multiplier"]
+    lot_cost = round_trip_costs(entry, stop, 1, side, cfg["costs"], mult)
     loss_per_lot = plan["risk_per_lot_inr"] + lot_cost
     limits = []
     if cfg.get("max_loss_per_trade_inr"):
         limits.append(("max loss per trade %s" % inr(cfg["max_loss_per_trade_inr"]),
                        int(math.floor(cfg["max_loss_per_trade_inr"] / loss_per_lot + 1e-9))))
-    mpl, mwhy = margin_per_lot(cfg, entry)
+    mpl, mwhy = margin_per_lot(cfg, entry, spec)
     if cfg.get("capital_inr"):
         usable = cfg["capital_inr"] * (1 - cfg["cash_buffer_pct"] / 100.0)
         limits.append(("margin (%s a lot, %s usable after the %s%% buffer)"
@@ -517,10 +563,10 @@ def size_lots(plan, cfg):
            "costs_per_lot_inr": lot_cost, "margin_per_lot_inr": round(mpl, 2), "margin_source": mwhy,
            "limits": [{"limit": w, "lots": n} for w, n in limits]}
     if lots >= 1:
-        out["max_loss_inr"] = round(plan["risk_per_lot_inr"] * lots + round_trip_costs(entry, stop, lots, side, cfg["costs"]), 2)
-        out["reward_inr"] = round(abs(plan["target"] - entry) * GOLD["multiplier"] * lots, 2)
+        out["max_loss_inr"] = round(plan["risk_per_lot_inr"] * lots + round_trip_costs(entry, stop, lots, side, cfg["costs"], mult), 2)
+        out["reward_inr"] = round(abs(plan["target"] - entry) * mult * lots, 2)
         out["margin_inr"] = round(mpl * lots, 2)
-        out["contract_value_inr"] = round(entry * GOLD["multiplier"] * lots, 2)
+        out["contract_value_inr"] = round(entry * mult * lots, 2)
     return out
 
 
@@ -528,7 +574,7 @@ def kite_orders(plan, lots, cfg, tag="trader-mcx"):
     """Three Kite Connect place_order requests: the entry, then the stop and the target once it fills."""
     side = plan["side"]
     exit_side = "SELL" if side == "BUY" else "BUY"
-    buf = cfg["stop_limit_buffer_ticks"] * GOLD["tick"]
+    buf = cfg["stop_limit_buffer_ticks"] * spec_for(plan["tradingsymbol"])["tick"]
     stop_limit = plan["stop"] - buf if exit_side == "SELL" else plan["stop"] + buf
     common = {"variety": "regular", "exchange": "MCX", "tradingsymbol": plan["tradingsymbol"],
               "quantity": lots, "product": cfg["product"], "validity": "DAY", "tag": tag[:20]}
@@ -558,13 +604,13 @@ def check_trade(doc, cfg, now, holidays, broker_state):
     plan = doc.get("plan") or {}
     legs = {o.get("leg"): o for o in orders}
     is_exit = doc.get("kind") == "exit"
-    tick = GOLD["tick"]
     for o in orders:
+        tick = spec_for(o["tradingsymbol"])["tick"] if parse_symbol(o.get("tradingsymbol")) else 1.0
         tag = o.get("leg", "order")
         if o.get("exchange") != "MCX":
             blocks.append("format: %s exchange must be MCX" % tag)
         if not parse_symbol(o.get("tradingsymbol")):
-            blocks.append("format: %s %r is not a GOLD future (GOLDyyMONFUT)" % (tag, o.get("tradingsymbol")))
+            blocks.append("format: %s %r is not a GOLD or GOLDM future (e.g. GOLD27FEBFUT)" % (tag, o.get("tradingsymbol")))
         if o.get("transaction_type") not in ("BUY", "SELL"):
             blocks.append("format: %s transaction_type must be BUY or SELL" % tag)
         q = o.get("quantity")
@@ -586,6 +632,7 @@ def check_trade(doc, cfg, now, holidays, broker_state):
         return "BLOCK", blocks, warns
 
     sym = orders[0]["tradingsymbol"]
+    spec = spec_for(sym)
     exp = contract_expiry(sym, holidays, cfg.get("expiry_overrides"))
     today = now.date()
     if exp < today:
@@ -610,8 +657,8 @@ def check_trade(doc, cfg, now, holidays, broker_state):
         blocks.append("format: every leg must be the same contract and the same lots")
     if exp >= today and (exp - today).days <= int(cfg["roll_days"]):
         blocks.append("contract: %s expires %s, %d days away, inside your %d-day roll window "
-                      "(GOLD settles by physical delivery): trade the next contract"
-                      % (sym, exp.isoformat(), (exp - today).days, int(cfg["roll_days"])))
+                      "(%s settles by physical delivery): trade the next contract"
+                      % (sym, exp.isoformat(), (exp - today).days, int(cfg["roll_days"]), spec["name"]))
     if lots > int(cfg["max_lots"]):
         blocks.append("size: %d lots is over max_lots %d" % (lots, int(cfg["max_lots"])))
     px = entry.get("price") or plan.get("entry")
@@ -624,7 +671,8 @@ def check_trade(doc, cfg, now, holidays, broker_state):
         if (side == "BUY" and stop >= px) or (side == "SELL" and stop <= px):
             blocks.append("stop: %s is on the wrong side of the entry %s" % (num(stop), num(px)))
         else:
-            loss = abs(px - stop) * GOLD["multiplier"] * lots + round_trip_costs(px, stop, lots, side, cfg["costs"])
+            loss = (abs(px - stop) * spec["multiplier"] * lots
+                    + round_trip_costs(px, stop, lots, side, cfg["costs"], spec["multiplier"]))
             doc["_max_loss_inr"] = round(loss, 2)
             if cfg.get("max_loss_per_trade_inr") and loss > cfg["max_loss_per_trade_inr"] + 0.005:
                 blocks.append("loss: %s at the stop (with costs) is over your max loss per trade %s"
@@ -657,7 +705,7 @@ def check_trade(doc, cfg, now, holidays, broker_state):
         if flat is not None and now_min >= flat:
             blocks.append("window: past your flat-by time %s IST" % fmt_min(flat))
     if cfg.get("capital_inr"):
-        mpl, mwhy = margin_per_lot(cfg, px)
+        mpl, mwhy = margin_per_lot(cfg, px, spec)
         usable = cfg["capital_inr"] * (1 - cfg["cash_buffer_pct"] / 100.0)
         if mpl * lots > usable + 0.005:
             blocks.append("margin: %d lots need about %s, over the %s usable after your buffer"
@@ -743,6 +791,9 @@ def _ctx(a):
     cfg = load_config(a.config)
     holidays = load_holidays(a.holidays)
     cfg["_holidays"] = holidays
+    if getattr(a, "instrument", None):
+        cfg["instrument"] = a.instrument
+    cfg["_name"] = spec_for(cfg.get("instrument"))["name"]
     now = parse_now(a.now)
     return cfg, holidays, now
 
@@ -798,7 +849,7 @@ def cmd_contract(a):
         pick, cs = None, []
         text = kite_get("/instruments/MCX", offline=a.offline)
         for r in csv.DictReader(text.splitlines()):
-            if r.get("name") == "GOLD" and r.get("instrument_type") == "FUT" and r.get("expiry", "") >= today.isoformat():
+            if r.get("name") == cfg["_name"] and r.get("instrument_type") == "FUT" and r.get("expiry", "") >= today.isoformat():
                 exp = datetime.date.fromisoformat(r["expiry"])
                 cs.append({"tradingsymbol": r["tradingsymbol"], "expiry": r["expiry"],
                            "days_to_expiry": (exp - today).days, "lot_size": r.get("lot_size"),
@@ -806,17 +857,20 @@ def cmd_contract(a):
                            "source": "Kite instrument list"})
         cs.sort(key=lambda c: c["expiry"])
         if not cs:
-            raise MCXError("no GOLD futures in Kite's MCX list")
+            raise MCXError("no %s futures in Kite's MCX list" % cfg["_name"])
         pick = cs[1] if cs[0]["days_to_expiry"] <= int(cfg["roll_days"]) and len(cs) > 1 else cs[0]
     else:
-        pick, cs = pick_contract(today, holidays, cfg.get("expiry_overrides"), int(cfg["roll_days"]))
-    out = {"today": today.isoformat(), "contracts": cs, "trade": pick["tradingsymbol"],
-           "roll_days": int(cfg["roll_days"]), "spec": {k: GOLD[k] for k in ("lot", "quote_unit", "multiplier", "tick", "settlement")}}
+        pick, cs = pick_contract(today, holidays, cfg.get("expiry_overrides"), int(cfg["roll_days"]), cfg["_name"])
+    spec = SPECS[cfg["_name"]]
+    out = {"today": today.isoformat(), "instrument": spec["name"], "contracts": cs, "trade": pick["tradingsymbol"],
+           "roll_days": int(cfg["roll_days"]), "spec": {k: spec[k] for k in ("lot", "quote_unit", "multiplier", "tick", "settlement")}}
     if a.json:
         print(json.dumps(out, indent=2))
         return 0
-    print("MCX GOLD futures, %s" % today.isoformat())
-    print("  Lot 1 kg, quoted in rupees per 10 g, tick Rs 1 = Rs 100 a lot. Settles by physical delivery.")
+    print("MCX %s futures, %s" % (spec["name"], today.isoformat()))
+    print("  Lot %s, quoted in rupees per %s, tick Rs %s = Rs %s a lot. Settles by %s."
+          % (spec["lot"], spec["quote_unit"], num(spec["tick"]), num(spec["tick"] * spec["multiplier"]),
+             spec["settlement"]))
     for c in cs:
         mark = "  <- trade this" if c["tradingsymbol"] == pick["tradingsymbol"] else ""
         print("  %-14s expires %s (%d days)%s" % (c["tradingsymbol"], c["expiry"], c["days_to_expiry"], mark))
@@ -834,7 +888,7 @@ def cmd_bars(a):
     day = datetime.date.fromisoformat(a.date) if a.date else now.date()
     sym = a.symbol
     if not sym:
-        sym = pick_contract(day, holidays, cfg.get("expiry_overrides"), int(cfg["roll_days"]))[0]["tradingsymbol"]
+        sym = pick_contract(day, holidays, cfg.get("expiry_overrides"), int(cfg["roll_days"]), cfg["_name"])[0]["tradingsymbol"]
     inst = kite_instrument(sym, offline=a.offline)
     data = kite_get("/instruments/historical/%s/%s" % (inst["instrument_token"], a.interval),
                     {"from": "%s 09:00:00" % day.isoformat(), "to": "%s 23:59:59" % day.isoformat()},
@@ -867,7 +921,7 @@ def cmd_entry(a):
     side = "SELL" if a.side in ("sell", "short") else "BUY"
     res = opening_range_entry(bars, day, now, cfg, side=side, level=a.level)
     res["tradingsymbol"] = a.symbol or pick_contract(day, holidays, cfg.get("expiry_overrides"),
-                                                     int(cfg["roll_days"]))[0]["tradingsymbol"]
+                                                     int(cfg["roll_days"]), cfg["_name"])[0]["tradingsymbol"]
     res["bars_file"] = a.bars
     if a.write and res["status"] == "triggered":
         write_json(a.write, res)
@@ -909,8 +963,8 @@ def cmd_plan(a):
     if entry is None:
         raise MCXError("no entry: run mcx.py entry --write first, or give --entry PRICE")
     if not sym:
-        sym = pick_contract(day, holidays, cfg.get("expiry_overrides"), int(cfg["roll_days"]))[0]["tradingsymbol"]
-    entry = to_tick(entry, GOLD["tick"], "nearest")
+        sym = pick_contract(day, holidays, cfg.get("expiry_overrides"), int(cfg["roll_days"]), cfg["_name"])[0]["tradingsymbol"]
+    entry = to_tick(entry, spec_for(sym)["tick"], "nearest")
     plan = make_plan(entry, side, a.stop, a.target, cfg, rng, sym, day)
     _o, close_min, _w = session_for(day, holidays)
     if close_min:
@@ -924,7 +978,8 @@ def cmd_plan(a):
     print("  Entry        %s" % num(entry))
     print("  Stop         %s  %s" % (num(plan["stop"]), plan["stop_rule"]))
     print("  Target       %s  %s" % (num(plan["target"]), plan["target_rule"]))
-    print("  Risk         %s points = %s a lot (1 kg)" % (num(plan["risk_points"]), inr(plan["risk_per_lot_inr"])))
+    print("  Risk         %s points = %s a lot (%s)" % (num(plan["risk_points"]), inr(plan["risk_per_lot_inr"]),
+                                                     spec_for(sym)["lot"]))
     print("  Reward:risk  %s" % num(plan["reward_risk"]))
     if plan.get("flat_by"):
         print("  Flat by      %s IST, win or lose" % plan["flat_by"])
@@ -951,9 +1006,12 @@ def cmd_size(a):
         print("    %-70s -> %d lot%s" % (lim["limit"], lim["lots"], "" if lim["lots"] == 1 else "s"))
     print("  Margin a lot: %s (%s)" % (inr(s["margin_per_lot_inr"]), s["margin_source"]))
     if s["lots"] < 1:
+        smaller = ("GOLDM (100 g, a tenth of the risk a lot: --instrument GOLDM)"
+                   if spec_for(plan["tradingsymbol"])["name"] == "GOLD" else
+                   "GOLDPETAL, which this tool does not cover yet")
         print("  REFUSED: not even one lot fits (%s). Fix: a closer stop, a larger max loss per trade "
-              "if you really mean it, or a smaller contract (GOLDM, GOLDPETAL), which this tool does not "
-              "cover yet. It never sizes past a limit." % s["decided_by"])
+              "if you really mean it, or a smaller contract: %s. It never sizes past a limit."
+              % (s["decided_by"], smaller))
         return 1
     print("  -> %d lot%s, decided by %s" % (s["lots"], "s" if s["lots"] > 1 else "", s["decided_by"]))
     print("     Contract value %s, margin about %s" % (inr(s["contract_value_inr"]), inr(s["margin_inr"])))
@@ -1009,9 +1067,9 @@ def plain_ticket(doc):
     o = doc["orders"]
     e = o[0]
     lots = e["quantity"]
-    words = ["%s %d lot%s of %s (%d kg) on MCX, %s, limit %s" % (
+    words = ["%s %d lot%s of %s (%s) on MCX, %s, limit %s" % (
         e["transaction_type"].lower().capitalize(), lots, "s" if lots > 1 else "", e["tradingsymbol"],
-        lots, e["product"], num(e["price"]) if e["order_type"] != "MARKET" else "at market")]
+        weight(lots, spec_for(e["tradingsymbol"])), e["product"], num(e["price"]) if e["order_type"] != "MARKET" else "at market")]
     for leg in o[1:]:
         if leg["order_type"] == "SL":
             words.append("then stop-loss: %s %d at trigger %s (limit %s)" % (
@@ -1119,7 +1177,7 @@ def cmd_flatten(a):
              "transaction_type": side, "quantity": a.lots, "product": a.product or cfg["product"],
              "validity": "DAY", "tag": "trader-mcx-flat"}
     if a.price is not None:
-        order.update(order_type="LIMIT", price=to_tick(a.price, GOLD["tick"], "nearest"))
+        order.update(order_type="LIMIT", price=to_tick(a.price, spec_for(sym)["tick"], "nearest"))
     else:
         order["order_type"] = "MARKET"
     doc = {"kind": "exit", "created_ist": now.strftime("%Y-%m-%d %H:%M"), "paper": bool(cfg["paper"]),
@@ -1137,7 +1195,7 @@ def cmd_quote(a):
     cfg, holidays, now = _ctx(a)
     sym = a.symbol or (read_json(a.plan, "the plan", required=False) or {}).get("tradingsymbol")
     if not sym:
-        sym = pick_contract(now.date(), holidays, cfg.get("expiry_overrides"), int(cfg["roll_days"]))[0]["tradingsymbol"]
+        sym = pick_contract(now.date(), holidays, cfg.get("expiry_overrides"), int(cfg["roll_days"]), cfg["_name"])[0]["tradingsymbol"]
     key = "MCX:" + sym
     data = kite_get("/quote/ltp", {"i": key}, offline=a.offline)
     q = (data.get("data") or {}).get(key)
@@ -1148,7 +1206,7 @@ def cmd_quote(a):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="MCX GOLD futures with Zerodha (trader-mcx). Never places orders.")
+    ap = argparse.ArgumentParser(description="MCX GOLD and GOLDM futures with Zerodha (trader-mcx). Never places orders.")
     sub = ap.add_subparsers(dest="cmd")
 
     def common(p):
@@ -1156,10 +1214,11 @@ def main(argv=None):
         p.add_argument("--config", default="trader/config.json")
         p.add_argument("--holidays", default="trader/mcx_holidays.json")
         p.add_argument("--json", action="store_true")
+        p.add_argument("--instrument", choices=sorted(SPECS), help="GOLD (1 kg) or GOLDM (100 g); default: the config's")
         return p
 
     common(sub.add_parser("session", help="is MCX open, close time, entry window, flat-by"))
-    p = common(sub.add_parser("contract", help="GOLD contracts, expiry, which one to trade"))
+    p = common(sub.add_parser("contract", help="GOLD / GOLDM contracts, expiry, which one to trade"))
     p.add_argument("--kite", action="store_true", help="read Kite's MCX instrument list (needs keys)")
     p.add_argument("--offline", metavar="DIR")
     p = common(sub.add_parser("bars", help="download a day of Kite candles to CSV"))

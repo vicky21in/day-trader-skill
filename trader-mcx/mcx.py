@@ -812,13 +812,16 @@ def cmd_session(a):
                    entries=[fmt_min(max(resolve_time(cfg["no_entries_before"], c), o)),
                             fmt_min(resolve_time(cfg["no_entries_after"], c))],
                    flat_by=fmt_min(resolve_time(cfg["flat_by"], c)), note=why)
-    nxt = day
-    for _ in range(14):
-        nxt += datetime.timedelta(days=1)
-        no, _c, _w = session_for(nxt, holidays)
-        if no is not None:
-            out["next_session"] = "%s %s IST" % (nxt.isoformat(), fmt_min(no))
-            break
+    if o is not None and nm < o:
+        out["next_session"] = "%s %s IST (today)" % (day.isoformat(), fmt_min(o))
+    else:
+        nxt = day
+        for _ in range(14):
+            nxt += datetime.timedelta(days=1)
+            no, _c, _w = session_for(nxt, holidays)
+            if no is not None:
+                out["next_session"] = "%s %s IST" % (nxt.isoformat(), fmt_min(no))
+                break
     note = holiday_years_note(holidays, day)
     if note:
         out["holidays_note"] = note

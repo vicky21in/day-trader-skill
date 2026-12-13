@@ -63,6 +63,14 @@ class Calendar(unittest.TestCase):
         self.assertIsNone(mcx.session_for(D(2026, 12, 14), hol)[0])
         self.assertEqual(mcx.session_for(D(2026, 12, 15), hol)[0], 17 * 60)
 
+    def test_next_session_before_the_open_is_today(self):
+        code, out, _ = run("session", "--now", "2026-12-14 00:20", "--json", "--config", EXAMPLE_CFG,
+                           "--holidays", os.path.join(ROOT, "none.json"))
+        self.assertEqual(json.loads(out)["next_session"], "2026-12-14 09:00 IST (today)")
+        code, out, _ = run("session", "--now", "2026-12-14 23:58", "--json", "--config", EXAMPLE_CFG,
+                           "--holidays", os.path.join(ROOT, "none.json"))
+        self.assertEqual(json.loads(out)["next_session"], "2026-12-15 09:00 IST")
+
     def test_close_relative_times(self):
         self.assertEqual(mcx.resolve_time("close-30", 23 * 60 + 55), 23 * 60 + 25)
         self.assertEqual(mcx.resolve_time("22:00", 23 * 60 + 55), 22 * 60)

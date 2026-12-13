@@ -1,6 +1,6 @@
 # The Day Trader skill
 
-11 Claude skills for day trading: scan thousands of charts, track breaking news, time every entry and exit, and replay every outcome before you risk a dollar.
+12 Claude skills for day trading: scan thousands of charts, track breaking news, time every entry and exit, and replay every outcome before you risk a dollar.
 
 Free, MIT, no signup, no API key. The tools are plain Python that read free
 public data: Yahoo Finance charts, Nasdaq Trader's symbol lists, SEC EDGAR
@@ -57,7 +57,7 @@ The tools need Python 3.8 or newer. Nothing to pip install. The SEC tools
 email in `trader/config.json` (`"sec_user_agent": "Your Name you@example.com"`)
 or in the `SEC_USER_AGENT` environment variable.
 
-## The eleven
+## The twelve
 
 | command | job | what it does |
 | --- | --- | --- |
@@ -72,6 +72,7 @@ or in the `SEC_USER_AGENT` environment variable.
 | `/trader-alerts` | Price Alerts | Rings when a price, a stop or the opening bell hits. |
 | `/trader-analyst` | Earnings Analyst | Reads earnings reports and sums up what changed. |
 | `/trader-pelosi` | Pelosi Tracker | Reads Congress's stock-trade disclosures the minute they are filed. |
+| `/trader-mcx` | MCX Gold | The same method on MCX GOLD futures with Zerodha: India time, lots, rupees, Kite orders. |
 
 ## How to use it
 
@@ -141,6 +142,8 @@ python3 trader-alerts/alerts.py add --from-plan                        # stop, t
 python3 trader-alerts/alerts.py check                                  # rings what hit, once
 python3 trader-analyst/facts.py TSLA                                   # quarters, growth, EPS
 python3 trader-pelosi/ptr.py index --member pelosi                     # her PTRs this year
+python3 trader-mcx/mcx.py session                                      # MCX open? close, flat-by (IST)
+python3 trader-mcx/mcx.py contract                                     # which GOLD contract, expiry, roll
 ```
 
 ```bash
@@ -193,6 +196,13 @@ set `"pdt_guard": true` and `/trader-risk` counts your day trades.
 trades over $1,000 within 45 days (the STOCK Act). The Pelosi skill reads those
 public filings the minute they post.
 
+**MCX gold.** `/trader-mcx` works in rupees and whole lots on MCX GOLD
+(1 kg; a Rs 1 move is Rs 100 a lot), so one lot is a big position. Zerodha
+has no paper account: with `"paper": true` nothing is sent and the trade is
+only logged. Prices come from Kite Connect with your own keys in environment
+variables, or from a CSV you export. MCX holidays are yours to fill in from
+the exchange's circular. See `trader-mcx/SKILL.md`.
+
 **Taxes.** Day-trading gains are short-term gains, and frequent trading makes
 wash sales likely. Nothing here is tax advice.
 
@@ -210,6 +220,7 @@ trader-broker/      SKILL.md, ticket.py, claude_desktop_config.example.json
 trader-alerts/      SKILL.md, alerts.py, alerts.example.json
 trader-analyst/     SKILL.md, facts.py, metrics.example.json
 trader-pelosi/      SKILL.md, ptr.py
+trader-mcx/         SKILL.md, mcx.py, config.example.json, mcx_holidays.example.json
 tests/              unittest suite + offline fixtures
 ```
 

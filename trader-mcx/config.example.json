@@ -1,0 +1,34 @@
+{
+  "mcx": {
+    "capital_inr": 2000000,
+    "cash_buffer_pct": 10,
+    "margin_per_lot_inr": null,
+    "margin_pct_estimate": 12,
+    "max_lots": 1,
+    "max_loss_per_trade_inr": 30000,
+    "max_daily_loss_inr": 60000,
+    "max_trades_per_day": 2,
+    "min_reward_risk": 1.0,
+    "require_stop": true,
+    "or_start": "09:00",
+    "or_minutes": 15,
+    "no_entries_before": "09:15",
+    "no_entries_after": "close-60",
+    "flat_by": "close-30",
+    "roll_days": 7,
+    "product": "MIS",
+    "stop_limit_buffer_ticks": 20,
+    "allow_short": false,
+    "paper": true,
+    "expiry_overrides": {},
+    "costs": {
+      "brokerage_per_order_inr": 20,
+      "brokerage_pct": 0.03,
+      "ctt_sell_pct": 0.01,
+      "exchange_pct": 0.0021,
+      "sebi_per_crore_inr": 10,
+      "stamp_buy_pct": 0.002,
+      "gst_pct": 18
+    }
+  }
+}

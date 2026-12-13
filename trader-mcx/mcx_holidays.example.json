@@ -1,0 +1,7 @@
+{
+  "_note": "Copy to trader/mcx_holidays.json and replace the placeholders with each year's dates from the MCX holiday circular (keys YYYY-MM-DD). closed = no trading all day. evening = the morning session is shut and trading opens at 17:00. Placeholder keys are ignored.",
+  "holidays": {
+    "YYYY-MM-DD": "closed",
+    "YYYY-MM-DD ": "evening"
+  }
+}

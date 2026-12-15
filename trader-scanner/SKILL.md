@@ -7,12 +7,16 @@ description: >-
   runs a pre-market scan of daily closes (20-day closing-high breakout, bull
   flag, reclaimed the 20-day average, oversold, oversold bounce) and an
   intraday opening-range breakout scan on 5-minute bars, then writes
-  trader/watchlist.json for trader-news and trader-entry. Free Yahoo data,
-  bar by bar. Use when the user says "scan the market", "find me setups",
-  "what is breaking out", "opening range breakouts", "scan for bull flags",
-  "oversold stocks", "pre-market scan", "build my watchlist", "what should I
-  look at today", or at the start of a trading day before /trader-news.
-argument-hint: "[universe | daily | orb] [--at HH:MM]"
+  trader/watchlist.json for trader-news and trader-entry. Also scans India:
+  NSE stocks (--market nse, the EQ series from NSE's equity list) and MCX
+  commodities (--market mcx, through COMEX / NYMEX proxies, not MCX prices).
+  Free Yahoo data, bar by bar. Use when the user says "scan the market",
+  "find me setups", "what is breaking out", "opening range breakouts", "scan
+  for bull flags", "oversold stocks", "pre-market scan", "build my
+  watchlist", "what should I look at today", "scan NSE", "scan Nifty
+  stocks", "scan MCX", "commodity setups", or at the start of a trading day
+  before /trader-news.
+argument-hint: "[universe | daily | orb] [--market us|nse|mcx] [--at HH:MM]"
 ---
 
 # trader-scanner
@@ -35,9 +39,20 @@ python3 "${CLAUDE_SKILL_DIR}/scan.py" orb --at 10:15                 # cut the c
 python3 "${CLAUDE_SKILL_DIR}/scan.py" orb --watchlist trader/watchlist.json --json
 ```
 
-Flags: `--min-price 5` and `--min-volume` (daily 1,000,000, orb 0),
+India:
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scan.py" universe --market nse          # -> trader/universe-nse.txt
+python3 "${CLAUDE_SKILL_DIR}/scan.py" daily --market nse             # -> trader/watchlist-nse.json
+python3 "${CLAUDE_SKILL_DIR}/scan.py" orb --market nse               # after 9:35 AM IST
+python3 "${CLAUDE_SKILL_DIR}/scan.py" daily --market mcx             # -> trader/watchlist-mcx.json (proxies)
+python3 "${CLAUDE_SKILL_DIR}/scan.py" orb --market mcx               # after 9:20 AM IST
+```
+
+Flags: `--market us|nse|mcx` (default us), `--min-price 5` and `--min-volume`
+(daily 1,000,000, orb 0; nse Rs 20 and 200,000; mcx none),
 `--or-minutes 15`, `--max-confirm 200` (orb stage 2),
-`--now "2026-10-19 10:15"` (New York time) to pin the clock, `--offline PATH`
+`--now "2026-10-19 10:15"` (New York time, or India time for nse and mcx) to pin the clock, `--offline PATH`
 to read saved Yahoo files, `--no-write`, `--show N`, `--json`. Exit code 0
 when the scan found something, 1 when it found nothing or could not run (the
 reason is one plain line).
@@ -48,7 +63,48 @@ reason is one plain line).
 | --- | --- |
 | `trader/universe.txt` | written by `universe`: one `SYMBOL\|Name` a line, read by `daily` and `orb` |
 | `trader/watchlist.json` | written by `daily` and `orb`: `mode`, `as_of`, `universe`, `scanned`, `failed`, `hits[]`. trader-news and trader-entry read `hits[].symbol` |
-| `trader/config.json` | read by `orb`: `no_entries_after` (default 15:30) |
+| `trader/config.json` | read by `orb`: `no_entries_after` (default 15:30), `nse_no_entries_after` (15:00 IST), `mcx_no_entries_after` (23:00 IST) |
+| `trader/universe-nse.txt`, `trader/watchlist-nse.json`, `trader/watchlist-mcx.json` | the same files for NSE and MCX; each watchlist carries `market` |
+
+## India: NSE and MCX
+
+**NSE** (`--market nse`). `universe --market nse` downloads NSE's
+`EQUITY_L.csv` from nsearchives.nseindia.com and keeps the **EQ series**
+only (2,444 of 2,651 rows on Dec 15 2026): BE and BZ are trade-for-trade, so
+there is no intraday netting in them. Yahoo reads each one as `SYMBOL.NS`
+(`M&M.NS`, `BAJAJ-AUTO.NS`). Times are India time (IST, UTC+5:30). The
+session runs 9:15 AM to 3:30 PM, so the 15-minute opening range is the 9:15,
+9:20 and 9:25 bars and `orb` can run from 9:35. There is no NSE holiday list
+here: a weekday with no 5-minute bars at all is reported as closed (a
+holiday) and nothing is written. The whole NSE list took 57 seconds for
+`daily` (123 spark requests) on Dec 15 2026.
+
+**MCX** (`--market mcx`). There is no free MCX feed, so the scanner reads a
+**proxy** for each contract and says so on every run: the COMEX / NYMEX
+future on Yahoo times USDINR (`USDINR=X`), in the MCX quote unit.
+
+| MCX | proxy | unit |
+| --- | --- | --- |
+| GOLD | GC=F, COMEX gold (USD/oz) x 10 / 31.1035 | Rs/10 g |
+| SILVER | SI=F, COMEX silver (USD/oz) x 1000 / 31.1035 | Rs/kg |
+| CRUDEOIL | CL=F, NYMEX WTI (USD/bbl) | Rs/bbl |
+| NATURALGAS | NG=F, NYMEX Henry Hub (USD/mmBtu) | Rs/mmBtu |
+| COPPER | HG=F, COMEX copper (USD/lb) / 0.4536 | Rs/kg |
+| ALUMINIUM | ALI=F, COMEX aluminum (USD/t) / 1000 | Rs/kg |
+
+**These are not MCX prices.** Import duty, the GST basis and the contract
+month differ, so the levels are off; the pattern is what the scan reads. For
+real MCX gold bars (a file or Kite), use /mcx-gold-trader. Daily bars use
+that day's USDINR close, intraday bars the latest rate. The MCX session is
+9:00 AM to 11:30 PM IST (11:55 PM while the US is on standard time). Yahoo's
+futures run about 10 minutes late and trade thin in Asian hours, so a proxy
+chart is usable with up to 10 % of its 5-minute bars empty and the last bar
+up to 20 minutes old; the opening range is cut by clock (9:00 to 9:15), not
+by bar count. ALI=F trades so thin that its intraday chart is often unusable.
+
+The other trader-* skills (news, entry, exit, sizing, risk, broker) are built
+for US stocks and NYSE hours. Do not hand an NSE or MCX symbol to them; check
+the chart on the user's own NSE / MCX platform.
 
 ## The universe
 
@@ -139,6 +195,9 @@ are in the calendar.
 - Partial results are said as partial: "Fetched 4,980 of 5,259 charts (279
   failed or had no data)". Never round a partial scan up to "the whole market".
 - NYSE holidays and early closes for 2026 and 2027 (nyse.com, read 2026-10-13).
+  None for NSE or MCX: a weekday with no bars is reported as closed.
+- During the session the volume floor reads today's volume so far, and `daily`
+  prints PARTIAL when it runs while the market is open.
 
 ## Steps
 
@@ -150,6 +209,9 @@ are in the calendar.
    closer to the price now.
 4. The user picks one chart. Hand it on: `/trader-news TICKER` (what is moving
    it), then `/trader-entry TICKER` (the entry bar by bar). Never pick for them.
+5. NSE or MCX: the same steps with `--market nse` or `--market mcx`, times in
+   IST. Say "proxy, not the MCX price" with every MCX level. Do not hand an
+   NSE or MCX symbol to the US-only skills.
 
 ## Example: the reel
 

@@ -644,3 +644,202 @@ class Cli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------- NSE and MCX
+
+IST = datetime.timedelta(hours=5, minutes=30)
+
+
+def ts_ist(text):
+    """India wall-clock text -> unix seconds."""
+    utc = DT.strptime(text, "%Y-%m-%d %H:%M") - IST
+    return int((utc - DT(1970, 1, 1)).total_seconds())
+
+
+def ist_series(day, closes, start, gaps=()):
+    """A v8-like series of 5-minute bars from `start` (India time) on `day`; slots in `gaps` are left out."""
+    t0 = DT.strptime(day + " " + start, "%Y-%m-%d %H:%M")
+    t, c = [], []
+    for i, x in enumerate(closes):
+        if i in gaps:
+            continue
+        t.append(ts_ist((t0 + datetime.timedelta(minutes=5 * i)).strftime("%Y-%m-%d %H:%M")))
+        c.append(x)
+    return {"t": t, "c": c, "h": [x + 0.1 for x in c], "l": [x - 0.1 for x in c], "o": None,
+            "v": [5000] * len(c), "meta": {}}
+
+
+def v8(ysym, s, price=None, volume=None):
+    meta = {"symbol": ysym}
+    if price is not None:
+        meta["regularMarketPrice"] = price
+    if volume is not None:
+        meta["regularMarketVolume"] = volume
+    return {"chart": {"result": [{"meta": meta, "timestamp": s["t"], "indicators": {"quote": [
+        {"close": s["c"], "high": s["h"], "low": s["l"], "volume": s["v"]}]}}], "error": None}}
+
+
+NSE_CSV = ("SYMBOL,NAME OF COMPANY, SERIES, DATE OF LISTING, PAID UP VALUE, MARKET LOT, ISIN NUMBER, FACE VALUE\n"
+           "RELIANCE,Reliance Industries Limited,EQ,29-NOV-1995,10,1,INE002A01018,10\n"
+           "M&M,Mahindra & Mahindra Limited,EQ,29-NOV-1995,5,1,INE101A01026,5\n"
+           "BAJAJ-AUTO,Bajaj Auto Limited,EQ,26-MAY-2008,10,1,INE917I01010,10\n"
+           "21STCENMGM,21st Century Management Services Limited,BE,03-MAY-1995,10,1,INE253B01015,10\n"
+           "SOMEBZ,Some Company Limited,BZ,01-JAN-2000,10,1,INE000000000,10\n")
+
+
+class Markets(unittest.TestCase):
+    def tearDown(self):
+        scan.set_market("us")
+
+    def test_nse_universe_keeps_eq_only(self):
+        kept, counts = scan.build_nse_universe(NSE_CSV)
+        self.assertEqual([k for k, _ in kept], ["BAJAJ-AUTO", "M&M", "RELIANCE"])
+        self.assertEqual(counts["rows"], 5)
+        self.assertEqual(counts["keep"], 3)
+        with self.assertRaises(scan.ScanError):
+            scan.build_nse_universe("a,b\n1,2\n")
+
+    def test_symbols(self):
+        scan.set_market("nse")
+        self.assertEqual(scan.to_yahoo("m&m"), "M&M.NS")
+        self.assertEqual(scan.from_yahoo("BAJAJ-AUTO.NS"), "BAJAJ-AUTO")
+        self.assertIn("M%26M.NS", scan.spark_path(["M&M", "RELIANCE"], "3mo", "1d"))
+        scan.set_market("mcx")
+        self.assertEqual(scan.to_yahoo("GOLD"), "GC=F")
+        self.assertEqual(scan.to_yahoo("USDINR=X"), "USDINR=X")
+        self.assertEqual(scan.from_yahoo("GC=F"), "GOLD")
+        with self.assertRaises(scan.ScanError):
+            scan.to_yahoo("ZINC")
+        scan.set_market("us")
+        self.assertEqual(scan.to_yahoo("BRK.B"), "BRK-B")
+        self.assertEqual(scan.from_yahoo("BRK-B"), "BRK.B")
+
+    def test_sessions(self):
+        scan.set_market("nse")
+        self.assertEqual(scan.session(D(2026, 12, 15)), (datetime.time(9, 15), datetime.time(15, 30)))
+        self.assertIsNone(scan.session(D(2026, 12, 19)))  # Saturday
+        self.assertTrue(scan.trading_day(D(2026, 11, 26))[0])  # NYSE's Thanksgiving is not an NSE holiday
+        scan.set_market("mcx")
+        self.assertEqual(scan.session(D(2026, 7, 15))[1], datetime.time(23, 30))   # US daylight time
+        self.assertEqual(scan.session(D(2026, 12, 15))[1], datetime.time(23, 55))  # US standard time
+        self.assertEqual(scan.to_local(DT(2026, 12, 15, 3, 45)), DT(2026, 12, 15, 9, 15))
+        self.assertEqual(scan.parse_now("2026-12-15 09:15"), DT(2026, 12, 15, 3, 45))
+
+    def test_nse_daily_dates_in_india_time(self):
+        scan.set_market("nse")
+        # NSE daily bars are stamped 9:15 IST (03:45 UTC): in New York time that is the evening before
+        days = [D(2026, 12, 14) - datetime.timedelta(days=k) for k in range(3)][::-1] + [D(2026, 12, 15)]
+        s = {"t": [ts_ist(d.isoformat() + " 09:15") for d in days], "c": [1.0, 2.0, 3.0, 4.0]}
+        before_close = scan.daily_closes(s, scan.parse_now("2026-12-15 15:00"))
+        after_close = scan.daily_closes(s, scan.parse_now("2026-12-15 15:45"))
+        self.assertEqual(before_close[-1], (D(2026, 12, 14), 3.0))
+        self.assertEqual(after_close[-1], (D(2026, 12, 15), 4.0))
+
+    def test_mcx_convert(self):
+        scan.set_market("mcx")
+        day = "2026-12-15"
+        fx = {"t": [ts_ist(day + " 05:30")], "c": [90.0], "meta": {"regularMarketPrice": 90.0}}
+        s = {"t": [ts_ist(day + " 10:30")], "c": [3000.0], "h": [3010.0], "l": [None], "o": None,
+             "meta": {"regularMarketPrice": 3000.0}}
+        out = scan.mcx_convert({"GOLD": s, "NOTMCX": s}, fx, daily=True)
+        self.assertEqual(list(out), ["GOLD"])
+        self.assertAlmostEqual(out["GOLD"]["c"][0], 3000 * 90 * 10 / 31.1034768)
+        self.assertIsNone(out["GOLD"]["l"][0])
+        with self.assertRaises(scan.ScanError):
+            scan.split_fx({"GOLD": s})
+
+    def test_proxy_usable_allows_thin_bars_and_lag(self):
+        scan.set_market("mcx")
+        day = D(2026, 12, 15)
+        cut = DT(2026, 12, 15, 10, 0)
+        s = ist_series("2026-12-15", [100 + i * 0.1 for i in range(10)], "09:00", gaps=(2,))
+        bars = scan.session_bars(s, day, cut)
+        self.assertEqual(len(bars), 9)                       # 9:10 had no trades
+        self.assertTrue(scan.usable(bars, day, cut, 3))
+        self.assertEqual(scan.n_in_range(bars, 3), 2)        # the range is 9:00 to 9:15 by clock
+        h = scan.orb_hit(bars, 3)
+        self.assertEqual(h["bar_start"], "09:15")
+        late = DT(2026, 12, 15, 11, 0)                        # data an hour old: not usable
+        self.assertFalse(scan.usable(scan.session_bars(s, day, late), day, late, 3))
+
+
+class MarketsCli(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.d)
+        scan.set_market("us")
+
+    def write(self, name, doc):
+        p = os.path.join(self.d, name)
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(doc if isinstance(doc, str) else json.dumps(doc))
+        return p
+
+    def test_nse_universe_offline(self):
+        self.write("EQUITY_L.csv", NSE_CSV)
+        out = os.path.join(self.d, "universe-nse.txt")
+        code, text, _ = run(["universe", "--market", "nse", "--offline", self.d, "--out", out])
+        self.assertEqual(code, 0)
+        self.assertIn("Kept 3 NSE stocks", text)
+        with open(out, encoding="utf-8") as fh:
+            self.assertIn("M&M|Mahindra & Mahindra Limited", fh.read().splitlines())
+        self.assertIs(scan.MKT, scan.MARKETS["us"])  # main puts the market back
+
+    def test_nse_orb_offline(self):
+        up = [100, 100.5, 100.2, 100.4, 101.0, 101.2, 101.5]       # breaks out on the 9:35 bar
+        flat = [50, 50.5, 50.2, 50.1, 50.0, 49.9, 50.2]
+        bundle = {"RELIANCE.NS": v8("RELIANCE.NS", ist_series("2026-12-15", up, "09:15")),
+                  "M&M.NS": v8("M&M.NS", ist_series("2026-12-15", flat, "09:15"))}
+        p = self.write("nse.json", bundle)
+        wl = os.path.join(self.d, "wl.json")
+        code, text, _ = run(["orb", "--market", "nse", "--offline", p, "--now", "2026-12-15 09:50",
+                             "--out", wl])
+        self.assertEqual(code, 0, text)
+        self.assertIn("NSE Opening-range breakout scan, Tue 2026-12-15 9:50 AM IST: 15-minute range (9:15 to 9:30 AM)",
+                      text)
+        self.assertIn("9:40 AM  RELIANCE", text)
+        self.assertIn("Rs 101.00", text)
+        with open(wl, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        self.assertEqual(doc["market"], "nse")
+        self.assertEqual([h["symbol"] for h in doc["hits"]], ["RELIANCE"])
+        self.assertEqual(doc["as_of"], "2026-12-15 09:50 IST")
+
+    def test_nse_orb_before_range_and_holiday(self):
+        p = self.write("nse.json", {"RELIANCE.NS": v8("RELIANCE.NS", ist_series("2026-12-14", [1] * 7, "09:15"))})
+        code, _, err = run(["orb", "--market", "nse", "--offline", p, "--now", "2026-12-15 09:20"])
+        self.assertEqual(code, 1)
+        self.assertIn("9:20 AM IST: the 15-minute opening range runs 9:15 AM to 9:30 AM", err)
+        code, _, err = run(["orb", "--market", "nse", "--offline", p, "--now", "2026-12-15 10:00", "--no-write"])
+        self.assertEqual(code, 1)
+        self.assertIn("No NSE 5-minute bars at all for Tue 2026-12-15", err)
+
+    def test_mcx_daily_offline(self):
+        days = []
+        d = D(2026, 10, 1)
+        while len(days) < 40:
+            if d.weekday() < 5:
+                days.append(d)
+            d += datetime.timedelta(days=1)
+        closes = [3000 - 10 * i for i in range(40)]  # straight down: oversold
+        gold = {"t": [ts_ist(x.isoformat() + " 10:30") for x in days], "c": closes, "h": None, "l": None,
+                "v": None}
+        fx = {"t": [ts_ist(x.isoformat() + " 05:30") for x in days], "c": [90.0] * 40, "h": None, "l": None,
+              "v": None}
+        p = self.write("mcx.json", {"GC=F": v8("GC=F", dict(gold, h=closes, l=closes, v=[0] * 40)),
+                                    "USDINR=X": v8("USDINR=X", dict(fx, h=fx["c"], l=fx["c"], v=[0] * 40))})
+        wl = os.path.join(self.d, "wl.json")
+        code, text, _ = run(["daily", "--market", "mcx", "--offline", p, "--now", "2026-12-15 08:00",
+                             "--out", wl])
+        self.assertEqual(code, 0, text)
+        self.assertIn("PROXY: MCX levels here are COMEX / NYMEX futures x USDINR", text)
+        with open(wl, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        self.assertEqual(doc["market"], "mcx")
+        h = doc["hits"][0]
+        self.assertEqual((h["symbol"], h["unit"], h["proxy"]), ("GOLD", "Rs/10 g", "GC=F"))
+        self.assertIn("oversold", h["setups"])
+        self.assertAlmostEqual(h["price"], round(closes[-1] * 90 * 10 / 31.1034768, 2))

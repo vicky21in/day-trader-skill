@@ -1,3 +1,4 @@
 trader/
 __pycache__/
 .pytest_cache/
+trader-gold/
